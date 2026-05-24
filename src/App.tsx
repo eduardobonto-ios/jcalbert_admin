@@ -4,8 +4,6 @@
  */
 /// <reference types="vite/client" />
 import React, { useState, useEffect, useRef } from 'react';
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
 import { Plus, Trash2, Download, FileText, History, Save, RefreshCw, MapPin, Phone, Calendar, User, Package, Info, Printer, Copy, Check, GripVertical, AlertCircle } from 'lucide-react';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { toPng, toBlob } from 'html-to-image';
@@ -13,8 +11,58 @@ import { jsPDF } from 'jspdf';
 import { format } from 'date-fns';
 import { toast, Toaster } from 'sonner';
 import { cn, formatCurrency } from './lib/utils';
+import { createClient } from '@supabase/supabase-js';
 import { Tour, VoucherData, Agency } from './types';
 
+const SUPABASE_URL = 'https://qaepuswhpptcasriieps.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhZXB1c3docHB0Y2FzcmlpZXBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM1NTA5NTcsImV4cCI6MjA4OTEyNjk1N30.9CuuxupRvvdV7MOY5lCfy9UtdVJtZwxFqbxsGNPM54g';
+
+const localSupabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+});
+
+type LocationRow = {
+  location_name: string;
+};
+
+type DynamicTextRow = {
+  id?: string | number;
+  [key: string]: any;
+};
+
+type TourPhotoRow = {
+  file: File | null;
+  label: string;
+  sort_order: number | string;
+  preview: string;
+  existingImage: string;
+};
+
+const createEmptyPhotoRow = (sortOrder = 1): TourPhotoRow => ({
+  file: null,
+  label: '',
+  sort_order: sortOrder,
+  preview: '',
+  existingImage: '',
+});
+
+type ReviewPhotoRow = {
+  file: File | null;
+  preview: string;
+  existingImage: string;
+  sort_order: number | string;
+};
+
+const createEmptyReviewPhoto = (sortOrder = 1): ReviewPhotoRow => ({
+  file: null,
+  preview: '',
+  existingImage: '',
+  sort_order: sortOrder,
+});
 
 const INITIAL_TOUR: Tour = {
   id: Math.random().toString(36).substr(2, 9),
@@ -73,8 +121,9 @@ export default function App() {
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const voucherRef = useRef<HTMLDivElement>(null);
+  const tourFormRef = useRef<HTMLDivElement>(null);
 
-  const [currentPage, setCurrentPage] = useState<'voucher' | 'sales' | 'tours'>('voucher');
+  const [currentPage, setCurrentPage] = useState<'voucher' | 'sales' | 'tours' | 'reviews'>('voucher');
   const [salesRows, setSalesRows] = useState<any[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
   const [salesError, setSalesError] = useState<string | null>(null);
@@ -83,19 +132,51 @@ export default function App() {
 
   const [tourId, setTourId] = useState('');
   const [tourLabel, setTourLabel] = useState('');
-  const [tourSortOrder, setTourSortOrder] = useState(1);
-  const [tourFile, setTourFile] = useState<File | null>(null);
+  const [tourLocation, setTourLocation] = useState('');
+  const [tourDescription, setTourDescription] = useState('');
+  const [tourPrice, setTourPrice] = useState<number | string>(0);
+  const [tourOriginalPrice, setTourOriginalPrice] = useState<number | string>(0);
+  const [isBestSeller, setIsBestSeller] = useState(false);
+  const [tourActivities, setTourActivities] = useState<string[]>(['']);
+  const [tourHighlights, setTourHighlights] = useState<string[]>(['']);
+  const [tourPhotos, setTourPhotos] = useState<TourPhotoRow[]>([createEmptyPhotoRow()]);
+  const [locations, setLocations] = useState<LocationRow[]>([]);
+  const [locationLoadError, setLocationLoadError] = useState<string | null>(null);
   const [tourStatus, setTourStatus] = useState<string | null>(null);
   const [toursRows, setToursRows] = useState<any[]>([]);
   const [toursError, setToursError] = useState<string | null>(null);
   const [tourLoading, setTourLoading] = useState(false);
   const [editingTourKey, setEditingTourKey] = useState<{ field: 'id' | 'tour_id'; value: string } | null>(null);
 
-  const SUPABASE_URL = 'https://qaepuswhpptcasriieps.supabase.co';
-  const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhZXB1c3docHB0Y2FzcmlpZXBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM1NTA5NTcsImV4cCI6MjA4OTEyNjk1N30.9CuuxupRvvdV7MOY5lCfy9UtdVJtZwxFqbxsGNPM54g';
-  const supabaseHeaders = {
-    apikey: SUPABASE_KEY,
-    Authorization: `Bearer ${SUPABASE_KEY}`,
+  const [reviewerName, setReviewerName] = useState('');
+  const [reviewText, setReviewText] = useState('');
+  const [reviewRating, setReviewRating] = useState<number | string>(5);
+  const [reviewPhotos, setReviewPhotos] = useState<ReviewPhotoRow[]>([createEmptyReviewPhoto()]);
+  const [reviewStatus, setReviewStatus] = useState<string | null>(null);
+  const [reviewsRows, setReviewsRows] = useState<any[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
+
+  const fetchSalesReport = async () => {
+    setSalesLoading(true);
+    setSalesError(null);
+    try {
+      const { data, error } = await localSupabase
+        .schema('jcalbert')
+        .from('sales_report')
+        .select('*');
+      if (error) {
+        throw error;
+      }
+      setSalesRows(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('fetchSalesReport error', err);
+      setSalesError((err as Error).message || 'Unable to load sales report');
+      setSalesRows([]);
+    } finally {
+      setSalesLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -105,59 +186,61 @@ export default function App() {
     }
   }, []);
 
+  // loadTours: reusable function to fetch tours from jcalbert schema
+  const loadTours = async () => {
+    setTourLoading(true);
+    setToursError(null);
+    try {
+      const { data: rows, error } = await localSupabase
+        .schema('jcalbert')
+        .from('tours')
+        .select('id,name,location,description,price,original_price,is_best_seller,created_at')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        throw error;
+      }
+      setToursRows(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      console.error('loadTours error', err);
+      setToursError((err as Error).message || 'Unable to load tours');
+      setToursRows([]);
+    } finally {
+      setTourLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (currentPage === 'sales') {
       fetchSalesReport();
     }
     if (currentPage === 'tours') {
-      fetchTours();
+      loadTours();
+      loadLocations().catch(err => console.error('loadLocations failed', err));
+    }
+    if (currentPage === 'reviews') {
+      loadReviews();
     }
   }, [currentPage]);
 
-const fetchSalesReport = async () => {
-  setSalesLoading(true);
-  setSalesError(null);
-
-  try {
-    const response = await fetch(`${SUPABASE_URL}/rest/v1/sales_report?select=*`, {
-      headers: {
-        ...supabaseHeaders, 
-          'Accept-Profile': 'jcalbert',
-      },
-    });
-    if (!response.ok) {
-      throw new Error(`Sales report fetch failed (${response.status})`);
-    }
-    const data = await response.json();
-    setSalesRows(Array.isArray(data) ? data : []);
-  } catch (error) {
-    setSalesError((error as Error).message || 'Unable to load sales report');
-    setSalesRows([]);
-  } finally {
-    setSalesLoading(false);
-  }
-};
-
-  const fetchTours = async () => {
-    setTourLoading(true);
-    setToursError(null);
+  const loadLocations = async () => {
     try {
-      const response = await fetch(`${SUPABASE_URL}/rest/v1/tours?select=id,name,location,description,price,original_price,is_best_seller,created_at`, {
-        headers: {
-          ...supabaseHeaders,
-          'Content-Type': 'application/json',
-        },
-      });
-      if (!response.ok) {
-        throw new Error(`Tours fetch failed (${response.status})`);
+      setLocationLoadError(null);
+      const { data, error } = await localSupabase
+        .schema('jcalbert')
+        .from('location')
+        .select('location_name')
+        .order('location_name', { ascending: true });
+
+      if (error) {
+        throw new Error(`Location fetch failed: ${error.message}`);
       }
-      const rows = await response.json();
-      setToursRows(Array.isArray(rows) ? rows : []);
-    } catch (error) {
-      setToursError((error as Error).message || 'Unable to load tours');
-      setToursRows([]);
-    } finally {
-      setTourLoading(false);
+
+      setLocations(Array.isArray(data) ? data : []);
+    } catch (err) {
+      const message = (err as Error).message || 'Unable to load locations';
+      setLocationLoadError(message);
+      setLocations([]);
     }
   };
 
@@ -192,20 +275,142 @@ const fetchSalesReport = async () => {
     return acc + amount;
   }, 0);
 
-  const saveTourRecord = async (metadata: Record<string, any>, editingKey?: { field: 'id' | 'tour_id'; value: string }) => {
-    const url = `${SUPABASE_URL}/rest/v1/tours${editingKey ? `?${editingKey.field}=eq.${encodeURIComponent(editingKey.value)}` : ''}`;
-    const method = editingKey ? 'PATCH' : 'POST';
-    const response = await fetch(url, {
-      method,
-      headers: {
-        ...supabaseHeaders,
-        'Content-Type': 'application/json',
-        Prefer: 'return=representation',
-      },
-      body: JSON.stringify(metadata),
+  const addActivity = () => setTourActivities(prev => [...prev, '']);
+  const updateActivity = (index: number, value: string) => {
+    setTourActivities(prev => prev.map((item, itemIndex) => (itemIndex === index ? value : item)));
+  };
+  const removeActivity = (index: number) => {
+    setTourActivities(prev => {
+      const next = prev.filter((_, itemIndex) => itemIndex !== index);
+      return next.length > 0 ? next : [''];
     });
-    if (!response.ok) {
-      throw new Error(`Tour save failed (${response.status})`);
+  };
+
+  const addHighlight = () => setTourHighlights(prev => [...prev, '']);
+  const updateHighlight = (index: number, value: string) => {
+    setTourHighlights(prev => prev.map((item, itemIndex) => (itemIndex === index ? value : item)));
+  };
+  const removeHighlight = (index: number) => {
+    setTourHighlights(prev => {
+      const next = prev.filter((_, itemIndex) => itemIndex !== index);
+      return next.length > 0 ? next : [''];
+    });
+  };
+
+  const addPhoto = () => {
+    setTourPhotos(prev => [...prev, createEmptyPhotoRow(prev.length + 1)]);
+  };
+
+  const updatePhoto = (index: number, patch: Partial<TourPhotoRow>) => {
+    setTourPhotos(prev => prev.map((photo, photoIndex) => (
+      photoIndex === index ? { ...photo, ...patch } : photo
+    )));
+  };
+
+  const updatePhotoFile = (index: number, file: File | null) => {
+    if (!file) {
+      updatePhoto(index, { file: null });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = typeof reader.result === 'string' ? reader.result : '';
+      updatePhoto(index, { file, preview: base64 });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const removePhoto = (index: number) => {
+    setTourPhotos(prev => {
+      const next = prev.filter((_, photoIndex) => photoIndex !== index);
+      return next.length > 0 ? next : [createEmptyPhotoRow()];
+    });
+  };
+
+  const fileToBase64 = (file: File) => new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('Unable to read photo file'));
+    reader.readAsDataURL(file);
+  });
+
+  const replaceTourTextRows = async (
+    table: 'tour_activities' | 'tour_highlights',
+    field: 'activity' | 'highlight',
+    currentTourId: string,
+    values: string[],
+  ) => {
+    const { error: deleteError } = await localSupabase
+      .schema('jcalbert')
+      .from(table)
+      .delete()
+      .eq('tour_id', currentTourId);
+
+    if (deleteError) {
+      throw new Error(`${table} delete failed: ${deleteError.message}`);
+    }
+
+    const rows = values
+      .map(value => value.trim())
+      .filter(Boolean)
+      .map((value, index) => ({
+        tour_id: currentTourId,
+        [field]: value,
+        sort_order: index + 1,
+      }));
+
+    if (rows.length === 0) return;
+
+    const { error: insertError } = await localSupabase
+      .schema('jcalbert')
+      .from(table)
+      .insert(rows);
+
+    if (insertError) {
+      throw new Error(`${table} insert failed: ${insertError.message}`);
+    }
+  };
+
+  const replaceTourImages = async (currentTourId: string, photos: TourPhotoRow[]) => {
+    const { error: deleteError } = await localSupabase
+      .schema('jcalbert')
+      .from('tour_images')
+      .delete()
+      .eq('tour_id', currentTourId);
+
+    if (deleteError) {
+      throw new Error(`tour_images delete failed: ${deleteError.message}`);
+    }
+
+    const rows = await Promise.all(
+      photos.map(async (photo, index) => {
+        const imageValue = photo.file
+          ? await fileToBase64(photo.file)
+          : photo.preview || photo.existingImage;
+
+        if (!imageValue) return null;
+
+        return {
+          tour_id: currentTourId,
+          tours_images_2: imageValue,
+          label: photo.label.trim(),
+          sort_order: Number(photo.sort_order) || index + 1,
+          image_url: '',
+        };
+      })
+    );
+
+    const insertRows = rows.filter((row): row is NonNullable<typeof row> => Boolean(row));
+    if (insertRows.length === 0) return;
+
+    const { error: insertError } = await localSupabase
+      .schema('jcalbert')
+      .from('tour_images')
+      .insert(insertRows);
+
+    if (insertError) {
+      throw new Error(`tour_images insert failed: ${insertError.message}`);
     }
   };
 
@@ -223,39 +428,80 @@ const fetchSalesReport = async () => {
     setTourStatus(null);
 
     try {
-      // Prepare tour data to save (file upload is optional)
-      const tourData: Record<string, any> = {
-        id: tourId,
+      // Save or update the tour record, then replace related rows in the jcalbert schema.
+      let resultingTourId = tourId;
+
+      const toursPayload: Record<string, any> = {
         name: tourLabel,
-        price: tourSortOrder,
+        location: tourLocation,
+        description: tourDescription,
+        price: Number(tourPrice) || 0,
+        original_price: Number(tourOriginalPrice) || null,
+        is_best_seller: Boolean(isBestSeller),
       };
 
-      // If a file is provided, upload it and add image_url to tour data
-      if (tourFile) {
-        const fileName = `tours/${Date.now()}_${tourFile.name}`;
-        const uploadResponse = await fetch(`${SUPABASE_URL}/storage/v1/object/jcalbert/${encodeURIComponent(fileName)}`, {
-          method: 'POST',
-          headers: {
-            ...supabaseHeaders,
-            'Content-Type': tourFile.type,
-            'x-upsert': 'true',
-          },
-          body: tourFile,
-        });
-        if (!uploadResponse.ok) {
-          throw new Error(`Image upload failed (${uploadResponse.status})`);
+      if (editingTourKey) {
+        // Update existing tour by id
+        try {
+          const updateId = editingTourKey.value;
+          const { data: updated, error: updateError } = await localSupabase
+            .schema('jcalbert')
+            .from('tours')
+            .update(toursPayload)
+            .eq('id', updateId)
+            .select();
+
+          if (updateError) {
+            console.error('tours update error', updateError);
+            throw new Error(`Tours update failed: ${updateError.message}`);
+          }
+          resultingTourId = updateId;
+          console.log('Updated tour:', updated);
+        } catch (err) {
+          console.error('Error updating tour', err);
+          throw err;
         }
-        tourData.image_url = `${SUPABASE_URL}/storage/v1/object/public/jcalbert/${encodeURIComponent(fileName)}`;
+      } else {
+        // Insert new tour (include id if user provided one)
+        try {
+          if (tourId && tourId.trim()) (toursPayload as any).id = tourId.trim();
+          const { data: insertedTours, error: insertTourError } = await localSupabase
+            .schema('jcalbert')
+            .from('tours')
+            .insert(toursPayload)
+            .select();
+
+          if (insertTourError) {
+            console.error('tours insert error', insertTourError);
+            throw new Error(`Tours insert failed: ${insertTourError.message}`);
+          }
+
+          resultingTourId = (insertedTours && insertedTours[0] && insertedTours[0].id) || resultingTourId;
+          console.log('Inserted tour:', insertedTours);
+        } catch (err) {
+          console.error('Error inserting tour', err);
+          throw err;
+        }
       }
 
-      await saveTourRecord(tourData, editingTourKey ?? undefined);
-      await fetchTours();
+      await replaceTourTextRows('tour_activities', 'activity', resultingTourId, tourActivities);
+      await replaceTourTextRows('tour_highlights', 'highlight', resultingTourId, tourHighlights);
+      await replaceTourImages(resultingTourId, tourPhotos);
+
+      // Refresh tours list after changes
+      await loadTours();
       setTourStatus(editingTourKey ? 'Tour updated successfully.' : 'Tour created successfully.');
-      setTourFile(null);
+      setTourPhotos([createEmptyPhotoRow()]);
       setEditingTourKey(null);
       setTourId('');
       setTourLabel('');
-      setTourSortOrder(0);
+      setTourLocation('');
+      setTourDescription('');
+      setTourPrice(0);
+      setTourOriginalPrice(0);
+      setIsBestSeller(false);
+      setTourActivities(['']);
+      setTourHighlights(['']);
     } catch (error) {
       setTourStatus((error as Error).message || 'Operation failed');
     } finally {
@@ -263,21 +509,234 @@ const fetchSalesReport = async () => {
     }
   };
 
-  const loadTourForEdit = (tour: any) => {
+  const loadTourForEdit = async (tour: any) => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     setTourId(String(tour.id || ''));
     setTourLabel(String(tour.name || ''));
-    setTourSortOrder(Number(tour.price ?? 0));
+    const savedLocation = String(tour.location || '');
+    setTourLocation(savedLocation);
+    if (savedLocation) {
+      setLocations(prev => (
+        prev.some(loc => loc.location_name === savedLocation)
+          ? prev
+          : [{ location_name: savedLocation }, ...prev]
+      ));
+    }
+    setTourDescription(String(tour.description || ''));
+    setTourPrice(tour.price ?? 0);
+    setTourOriginalPrice(tour.original_price ?? 0);
+    setIsBestSeller(Boolean(tour.is_best_seller));
     setEditingTourKey({ field: 'id', value: String(tour.id || '') });
     setTourStatus('Editing existing tour. Update name, location, and price then click Update Tour.');
+
+    // Load related rows for this tour.
+    try {
+      const { data: imgs, error: imgsError } = await localSupabase
+        .schema('jcalbert')
+        .from('tour_images')
+        .select('*')
+        .eq('tour_id', tour.id)
+        .order('sort_order', { ascending: true });
+      if (imgsError) {
+        console.error('Error loading existing images', imgsError);
+        setTourPhotos([createEmptyPhotoRow()]);
+      } else {
+        setTourPhotos(
+          Array.isArray(imgs) && imgs.length > 0
+            ? imgs.map((img, index) => {
+                const imageValue = String(img.tours_images_2 || img.image_url || '');
+                return {
+                  file: null,
+                  label: String(img.label || ''),
+                  sort_order: img.sort_order ?? index + 1,
+                  preview: imageValue,
+                  existingImage: imageValue,
+                };
+              })
+            : [createEmptyPhotoRow()]
+        );
+      }
+
+      const { data: activityRows, error: activitiesError } = await localSupabase
+        .schema('jcalbert')
+        .from('tour_activities')
+        .select('activity,sort_order')
+        .eq('tour_id', tour.id)
+        .order('sort_order', { ascending: true });
+
+      if (activitiesError) {
+        throw new Error(`tour_activities load failed: ${activitiesError.message}`);
+      }
+      setTourActivities(
+        Array.isArray(activityRows) && activityRows.length > 0
+          ? activityRows.map((row: DynamicTextRow) => String(row.activity || ''))
+          : ['']
+      );
+
+      const { data: highlightRows, error: highlightsError } = await localSupabase
+        .schema('jcalbert')
+        .from('tour_highlights')
+        .select('highlight,sort_order')
+        .eq('tour_id', tour.id)
+        .order('sort_order', { ascending: true });
+
+      if (highlightsError) {
+        throw new Error(`tour_highlights load failed: ${highlightsError.message}`);
+      }
+      setTourHighlights(
+        Array.isArray(highlightRows) && highlightRows.length > 0
+          ? highlightRows.map((row: DynamicTextRow) => String(row.highlight || ''))
+          : ['']
+      );
+    } catch (err) {
+      console.error('Failed to load tour related rows', err);
+      setTourPhotos([createEmptyPhotoRow()]);
+      setTourActivities(['']);
+      setTourHighlights(['']);
+    }
   };
 
   const clearTourForm = () => {
     setTourId('');
     setTourLabel('');
-    setTourSortOrder(1);
-    setTourFile(null);
+    setTourLocation('');
+    setTourDescription('');
+    setTourPrice(0);
+    setTourOriginalPrice(0);
+    setIsBestSeller(false);
+    setTourActivities(['']);
+    setTourHighlights(['']);
+    setTourPhotos([createEmptyPhotoRow()]);
     setEditingTourKey(null);
     setTourStatus(null);
+  };
+
+  const loadReviews = async () => {
+    setReviewsLoading(true);
+    setReviewsError(null);
+    try {
+      const { data: rows, error } = await localSupabase
+        .schema('jcalbert')
+        .from('reviews')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setReviewsRows(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setReviewsError((err as Error).message || 'Unable to load reviews');
+      setReviewsRows([]);
+    } finally {
+      setReviewsLoading(false);
+    }
+  };
+
+  const addReviewPhoto = () => {
+    setReviewPhotos(prev => [...prev, createEmptyReviewPhoto(prev.length + 1)]);
+  };
+
+  const updateReviewPhoto = (index: number, patch: Partial<ReviewPhotoRow>) => {
+    setReviewPhotos(prev => prev.map((p, i) => i === index ? { ...p, ...patch } : p));
+  };
+
+  const updateReviewPhotoFile = (index: number, file: File | null) => {
+    if (!file) { updateReviewPhoto(index, { file: null }); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = typeof reader.result === 'string' ? reader.result : '';
+      updateReviewPhoto(index, { file, preview: base64 });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const removeReviewPhoto = (index: number) => {
+    setReviewPhotos(prev => {
+      const next = prev.filter((_, i) => i !== index);
+      return next.length > 0 ? next : [createEmptyReviewPhoto()];
+    });
+  };
+
+  const clearReviewForm = () => {
+    setReviewerName('');
+    setReviewText('');
+    setReviewRating(5);
+    setReviewPhotos([createEmptyReviewPhoto()]);
+    setReviewStatus(null);
+    setEditingReviewId(null);
+  };
+
+  const saveReview = async () => {
+    setReviewsLoading(true);
+    setReviewStatus(null);
+    try {
+      const photoRows = await Promise.all(
+        reviewPhotos.map(async photo => {
+          const imageValue = photo.file
+            ? await fileToBase64(photo.file)
+            : photo.preview || photo.existingImage;
+          return { reviews_photo: imageValue || null };
+        })
+      );
+
+      const rowsToInsert = photoRows.filter(r => r.reviews_photo);
+      if (rowsToInsert.length === 0) {
+        setReviewStatus('Please upload at least one photo.');
+        setReviewsLoading(false);
+        return;
+      }
+
+      if (editingReviewId) {
+        const { error } = await localSupabase
+          .schema('jcalbert')
+          .from('reviews')
+          .update({ reviews_photo: rowsToInsert[0].reviews_photo })
+          .eq('id', editingReviewId);
+        if (error) throw error;
+      } else {
+        const { error } = await localSupabase
+          .schema('jcalbert')
+          .from('reviews')
+          .insert(rowsToInsert);
+        if (error) throw error;
+      }
+
+      await loadReviews();
+      setReviewStatus(editingReviewId ? 'Review updated successfully.' : 'Review saved successfully.');
+      clearReviewForm();
+    } catch (err) {
+      setReviewStatus((err as Error).message || 'Save failed');
+    } finally {
+      setReviewsLoading(false);
+    }
+  };
+
+  const deleteReview = async (id: string) => {
+    try {
+      const { error } = await localSupabase
+        .schema('jcalbert')
+        .from('reviews')
+        .delete()
+        .eq('id', id);
+      if (error) throw error;
+      await loadReviews();
+    } catch (err) {
+      console.error('deleteReview error', err);
+    }
+  };
+
+  const loadReviewForEdit = (review: any) => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setReviewerName(String(review.reviewer_name || ''));
+    setReviewText(String(review.review_text || ''));
+    setReviewRating(review.rating ?? 5);
+    setEditingReviewId(String(review.id || ''));
+    const imageValue = String(review.reviews_photo || '');
+    setReviewPhotos([{
+      file: null,
+      preview: imageValue,
+      existingImage: imageValue,
+      sort_order: review.sort_order ?? 1,
+    }]);
+    setReviewStatus('Editing review. Make changes then click Update Review.');
   };
 
   const saveToHistory = () => {
@@ -599,6 +1058,18 @@ const fetchSalesReport = async () => {
               )}
             >
               Tours Management
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentPage('reviews')}
+              className={cn(
+                'rounded-full px-4 py-2 text-sm font-semibold border transition',
+                currentPage === 'reviews'
+                  ? 'bg-stone-900 text-white border-stone-900'
+                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+              )}
+            >
+              Reviews
             </button>
           </div>
 
@@ -1023,7 +1494,7 @@ const fetchSalesReport = async () => {
               </div>
             </>
           ) : currentPage === 'sales' ? (
-            <div className="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
+            <div ref={tourFormRef} className="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
               <div className="p-6">
                 <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
                   <div>
@@ -1088,7 +1559,7 @@ const fetchSalesReport = async () => {
                 )}
               </div>
             </div>
-          ) : (
+          ) : currentPage === 'tours' ? (
             <div className="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
               <div className="p-6">
                 <div className="mb-4">
@@ -1098,45 +1569,206 @@ const fetchSalesReport = async () => {
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-2 mb-4">
-                  <input
-                    type="text"
-                    placeholder="Tour ID (e.g., t1, t10)"
-                    value={tourId}
-                    onChange={e => setTourId(e.target.value)}
-                    className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Tour Name"
-                    value={tourLabel}
-                    onChange={e => setTourLabel(e.target.value)}
-                    className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Location"
-                    value={tourSortOrder}
-                    onChange={e => setTourSortOrder(Number(e.target.value) || 0)}
-                    className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="Price"
-                    value={tourSortOrder}
-                    onChange={e => setTourSortOrder(Number(e.target.value) || 0)}
-                    className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
-                  />
-                  <label className="flex flex-col gap-2 rounded-2xl border border-stone-200 p-4 bg-stone-50 text-stone-700 cursor-pointer lg:col-span-2">
-                    <span className="text-sm font-medium">Choose image (optional)</span>
+                  <div className="space-y-2">
+                    <label className="block text-sm font-semibold text-stone-700">Tour ID</label>
                     <input
-                      type="file"
-                      accept="image/*"
-                      onChange={e => setTourFile(e.target.files?.[0] ?? null)}
-                      className="hidden"
+                      type="text"
+                      value={tourId}
+                      onChange={e => setTourId(e.target.value)}
+                      className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
                     />
-                    <span className="text-sm text-stone-500">{tourFile?.name || 'Select an image file'}</span>
-                  </label>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-semibold text-stone-700">Tour Name</label>
+                    <input
+                      type="text"
+                      value={tourLabel}
+                      onChange={e => setTourLabel(e.target.value)}
+                      className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-semibold text-stone-700">Location</label>
+                    <select
+                      value={tourLocation}
+                      onChange={e => setTourLocation(e.target.value)}
+                      className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
+                    >
+                      <option value="">Select location</option>
+                      {locations.map(loc => (
+                        <option key={loc.location_name} value={loc.location_name}>{loc.location_name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-semibold text-stone-700">Price</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={tourPrice}
+                      onChange={e => setTourPrice(e.target.value)}
+                      className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
+                    />
+                  </div>
+
+                  {locationLoadError ? (
+                    <div className="text-xs text-red-600 lg:col-span-2">
+                      Location list cannot load because Supabase denied read access to jcalbert.location.
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-semibold text-stone-700">Original Price</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={tourOriginalPrice}
+                      onChange={e => setTourOriginalPrice(e.target.value)}
+                      className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-semibold text-stone-700">Best Seller</label>
+                    <label className="flex items-center gap-3 p-3 rounded-2xl border border-stone-200 bg-white text-stone-700">
+                      <input type="checkbox" checked={isBestSeller} onChange={e => setIsBestSeller(e.target.checked)} className="w-4 h-4" />
+                      <span className="text-sm font-medium">Best Seller</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-2 lg:col-span-2">
+                    <label className="block text-sm font-semibold text-stone-700">Description</label>
+                    <textarea
+                      value={tourDescription}
+                      onChange={e => setTourDescription(e.target.value)}
+                      className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none h-28"
+                    />
+                  </div>
+
+                  <div className="space-y-3 lg:col-span-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="block text-sm font-semibold text-stone-700">Activities</label>
+                      <button
+                        type="button"
+                        onClick={addActivity}
+                        title="Add Activity"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {tourActivities.map((activity, index) => (
+                      <div key={`activity-${index}`} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={activity}
+                          onChange={e => updateActivity(index, e.target.value)}
+                          className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeActivity(index)}
+                          title="Delete Activity"
+                          className="inline-flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-2xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3 lg:col-span-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="block text-sm font-semibold text-stone-700">Highlights</label>
+                      <button
+                        type="button"
+                        onClick={addHighlight}
+                        title="Add Highlight"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {tourHighlights.map((highlight, index) => (
+                      <div key={`highlight-${index}`} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={highlight}
+                          onChange={e => updateHighlight(index, e.target.value)}
+                          className="w-full p-3 rounded-2xl border border-stone-200 focus:ring-2 focus:ring-stone-900 outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeHighlight(index)}
+                          title="Delete Highlight"
+                          className="inline-flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-2xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3 lg:col-span-2">
+                    <label className="block text-sm font-semibold text-stone-700">Photos</label>
+                    {tourPhotos.map((photo, index) => (
+                      <div key={`photo-${index}`} className="grid gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-4 lg:grid-cols-[1.2fr_1fr_160px_50px] lg:items-end">
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-stone-600">Photo upload</label>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={e => updatePhotoFile(index, e.target.files?.[0] ?? null)}
+                            className="w-full rounded-2xl border border-stone-200 bg-white p-3 text-sm text-stone-700"
+                          />
+                          {photo.preview ? (
+                            <img src={photo.preview} alt={photo.label || `Photo ${index + 1}`} className="h-24 w-full rounded-xl border border-stone-200 object-cover" />
+                          ) : null}
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-stone-600">Label</label>
+                          <input
+                            type="text"
+                            value={photo.label}
+                            onChange={e => updatePhoto(index, { label: e.target.value })}
+                            className="w-full p-3 rounded-2xl border border-stone-200 bg-white focus:ring-2 focus:ring-stone-900 outline-none"
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-stone-600">Sort Order</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={photo.sort_order}
+                            onChange={e => updatePhoto(index, { sort_order: e.target.value })}
+                            className="w-full p-3 rounded-2xl border border-stone-200 bg-white focus:ring-2 focus:ring-stone-900 outline-none"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removePhoto(index)}
+                          title="Delete Photo"
+                          className="inline-flex h-[50px] w-[50px] items-center justify-center rounded-2xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={addPhoto}
+                      className="inline-flex items-center gap-2 rounded-2xl border border-stone-200 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Photo
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-3 mb-4">
@@ -1157,7 +1789,7 @@ const fetchSalesReport = async () => {
                   </button>
                   <button
                     type="button"
-                    onClick={fetchTours}
+                    onClick={() => loadTours()}
                     className="w-full rounded-2xl border border-stone-200 bg-white px-6 py-3 font-semibold text-stone-700 hover:bg-stone-50 transition-colors"
                   >
                     Refresh List
@@ -1194,6 +1826,139 @@ const fetchSalesReport = async () => {
                           <div className="text-xs text-stone-500 line-clamp-2">{item.description || '—'}</div>
                           <div className="text-xs text-stone-700 font-semibold">Price: {formatCurrency(item.price || 0)}</div>
                           <div className="text-xs text-stone-500">Created: {item.created_at ? item.created_at.substring(0, 10) : '—'}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
+              <div className="p-6">
+                <div className="mb-4">
+                  <p className="text-sm font-semibold text-stone-500 uppercase tracking-[0.2em]">Reviews</p>
+                  <h1 className="text-2xl font-bold text-stone-900">Manage Reviews</h1>
+                  <p className="mt-1 text-sm text-stone-500">Add and manage customer reviews. Photos are saved as base64 to the reviews table.</p>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2 mb-4">
+                  <div className="space-y-3 lg:col-span-2">
+                    <label className="block text-sm font-semibold text-stone-700">Photos</label>
+                    {reviewPhotos.map((photo, index) => (
+                      <div key={`review-photo-${index}`} className="grid gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-4 lg:grid-cols-[1fr_160px_50px] lg:items-end">
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-stone-600">Photo upload</label>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={e => updateReviewPhotoFile(index, e.target.files?.[0] ?? null)}
+                            className="w-full rounded-2xl border border-stone-200 bg-white p-3 text-sm text-stone-700"
+                          />
+                          {photo.preview ? (
+                            <img src={photo.preview} alt={`Review photo ${index + 1}`} className="h-24 w-full rounded-xl border border-stone-200 object-cover" />
+                          ) : null}
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-stone-600">Sort Order</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={photo.sort_order}
+                            onChange={e => updateReviewPhoto(index, { sort_order: e.target.value })}
+                            className="w-full p-3 rounded-2xl border border-stone-200 bg-white focus:ring-2 focus:ring-stone-900 outline-none"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removeReviewPhoto(index)}
+                          title="Delete Photo"
+                          className="inline-flex h-[50px] w-[50px] items-center justify-center rounded-2xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={addReviewPhoto}
+                      className="inline-flex items-center gap-2 rounded-2xl border border-stone-200 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Photo
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3 mb-4">
+                  <button
+                    type="button"
+                    onClick={saveReview}
+                    disabled={reviewsLoading}
+                    className="w-full rounded-2xl bg-stone-900 text-white px-6 py-3 font-semibold hover:bg-stone-800 transition-colors disabled:opacity-50"
+                  >
+                    {reviewsLoading ? (editingReviewId ? 'Saving…' : 'Saving…') : editingReviewId ? 'Update Review' : 'Save Review'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearReviewForm}
+                    className="w-full rounded-2xl border border-stone-200 bg-white px-6 py-3 font-semibold text-stone-700 hover:bg-stone-50 transition-colors"
+                  >
+                    Clear Form
+                  </button>
+                  <button
+                    type="button"
+                    onClick={loadReviews}
+                    className="w-full rounded-2xl border border-stone-200 bg-white px-6 py-3 font-semibold text-stone-700 hover:bg-stone-50 transition-colors"
+                  >
+                    Refresh List
+                  </button>
+                </div>
+
+                {reviewStatus ? (
+                  <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-700 mb-4">{reviewStatus}</div>
+                ) : null}
+
+                {reviewsLoading ? (
+                  <div className="rounded-3xl border border-stone-200 bg-stone-50 p-6 text-center text-stone-600">Loading reviews...</div>
+                ) : reviewsError ? (
+                  <div className="rounded-3xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-700">{reviewsError}</div>
+                ) : reviewsRows.length === 0 ? (
+                  <div className="rounded-3xl border border-stone-200 bg-stone-50 p-6 text-center text-stone-600">No reviews found yet.</div>
+                ) : (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {reviewsRows.map((item, index) => (
+                      <div key={item.id ?? index} className="overflow-hidden rounded-3xl border border-stone-200 bg-stone-50">
+                        <div className="p-4 space-y-3">
+                          {item.reviews_photo ? (
+                            <img src={item.reviews_photo} alt="Review" className="h-32 w-full rounded-xl border border-stone-200 object-cover" />
+                          ) : null}
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <div className="text-sm font-semibold text-stone-900">{item.reviewer_name || 'Anonymous'}</div>
+                              <div className="text-xs text-stone-500">Rating: {item.rating ?? '—'} / 5</div>
+                            </div>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => loadReviewForEdit(item)}
+                                className="text-xs font-semibold text-stone-900 hover:underline"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteReview(String(item.id))}
+                                className="text-xs font-semibold text-red-600 hover:underline"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                          <div className="text-xs text-stone-500 line-clamp-3">{item.review_text || '—'}</div>
+                          <div className="text-xs text-stone-400">Added: {item.created_at ? item.created_at.substring(0, 10) : '—'}</div>
                         </div>
                       </div>
                     ))}
