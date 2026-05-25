@@ -422,7 +422,6 @@ export default function App() {
           tours_images_2: imageValue,
           label: photo.label.trim(),
           sort_order: Number(photo.sort_order) || index + 1,
-          image_url: '',
         };
       })
     );
@@ -570,7 +569,7 @@ export default function App() {
         setTourPhotos(
           Array.isArray(imgs) && imgs.length > 0
             ? imgs.map((img, index) => {
-                const imageValue = String(img.tours_images_2 || img.image_url || '');
+                const imageValue = String(img.tours_images_2 || '');
                 return {
                   file: null,
                   label: String(img.label || ''),
