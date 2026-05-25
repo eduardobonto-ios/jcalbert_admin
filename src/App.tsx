@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 /// <reference types="vite/client" />
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Plus, Trash2, Download, FileText, History, Save, RefreshCw, MapPin, Phone, Calendar, User, Package, Info, Printer, Copy, Check, GripVertical, AlertCircle } from 'lucide-react';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { toPng, toBlob } from 'html-to-image';
 import { jsPDF } from 'jspdf';
+import logoImageSrc from './assets/images/JC LOGO.jpg';
 import { format } from 'date-fns';
 import { toast, Toaster } from 'sonner';
 import { cn, formatCurrency } from './lib/utils';
@@ -114,6 +115,8 @@ const TOUR_ABBREVIATIONS: Record<string, string> = {
   'Van': 'Van Transfer Service',
 };
 
+const LOCATION_ORDER = ['El Nido', 'Coron', 'Puerto Princesa', 'Port Barton'];
+
 export default function App() {
   const [data, setData] = useState<VoucherData>(INITIAL_DATA);
   const [history, setHistory] = useState<VoucherData[]>([]);
@@ -157,6 +160,29 @@ export default function App() {
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
+  const [tourLocationFilter, setTourLocationFilter] = useState<string>('all');
+
+  const tourGroups = useMemo(() => {
+    if (tourLocationFilter !== 'all') {
+      return [{ location: tourLocationFilter, tours: toursRows.filter((t: any) => t.location === tourLocationFilter) }];
+    }
+    const groups: { location: string; tours: any[] }[] = [];
+    for (const loc of LOCATION_ORDER) {
+      const tours = toursRows
+        .filter((t: any) => t.location === loc)
+        .sort((a: any, b: any) => (a.name || '').localeCompare(b.name || ''));
+      if (tours.length > 0) groups.push({ location: loc, tours });
+    }
+    const otherTours = toursRows.filter((t: any) => !LOCATION_ORDER.includes(t.location));
+    const otherLocMap = new Map<string, any[]>();
+    for (const t of otherTours) {
+      const loc = t.location || 'Unknown';
+      if (!otherLocMap.has(loc)) otherLocMap.set(loc, []);
+      otherLocMap.get(loc)!.push(t);
+    }
+    for (const [loc, tours] of otherLocMap) groups.push({ location: loc, tours });
+    return groups;
+  }, [toursRows, tourLocationFilter]);
 
   const fetchSalesReport = async () => {
     setSalesLoading(true);
@@ -937,21 +963,35 @@ export default function App() {
     return `${cleanName}_${tourCode}_${pax}PAX_${date}.${extension}`;
   };
 
+  const captureVoucher = async (pixelRatio = 2) => {
+    if (!voucherRef.current) throw new Error('Voucher not found');
+    const el = voucherRef.current;
+    return toPng(el, {
+      quality: 1.0,
+      pixelRatio,
+      cacheBust: true,
+      width: el.scrollWidth,
+      height: el.scrollHeight,
+    });
+  };
+
   const downloadImage = async () => {
     if (!voucherRef.current) return;
     setIsGenerating(true);
     const toastId = toast.loading('Generating PNG...');
     try {
-      const dataUrl = await toPng(voucherRef.current, { quality: 1.0, pixelRatio: 2 });
+      const dataUrl = await captureVoucher(2);
       const link = document.createElement('a');
       link.download = getFileName('png');
       link.href = dataUrl;
+      document.body.appendChild(link);
       link.click();
+      document.body.removeChild(link);
       saveToHistory();
-      toast.success('PNG downloaded successfully!', { id: toastId });
+      toast.success('PNG downloaded!', { id: toastId });
     } catch (err) {
-      console.error('oops, something went wrong!', err);
-      toast.error('Failed to generate PNG', { id: toastId });
+      console.error('PNG export failed:', err);
+      toast.error('Failed to generate PNG. Try again.', { id: toastId });
     } finally {
       setIsGenerating(false);
     }
@@ -962,18 +1002,18 @@ export default function App() {
     setIsGenerating(true);
     const toastId = toast.loading('Generating PDF...');
     try {
-      const dataUrl = await toPng(voucherRef.current, { quality: 1.0, pixelRatio: 2 });
-      const pdf = new jsPDF('p', 'mm', 'a4');
+      const dataUrl = await captureVoucher(2);
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const imgProps = pdf.getImageProperties(dataUrl);
       const pdfWidth = pdf.internal.pageSize.getWidth();
       const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
       pdf.addImage(dataUrl, 'PNG', 0, 0, pdfWidth, pdfHeight);
       pdf.save(getFileName('pdf'));
       saveToHistory();
-      toast.success('PDF downloaded successfully!', { id: toastId });
+      toast.success('PDF downloaded!', { id: toastId });
     } catch (err) {
-      console.error('oops, something went wrong!', err);
-      toast.error('Failed to generate PDF', { id: toastId });
+      console.error('PDF export failed:', err);
+      toast.error('Failed to generate PDF. Try again.', { id: toastId });
     } finally {
       setIsGenerating(false);
     }
@@ -983,16 +1023,31 @@ export default function App() {
     if (!voucherRef.current) return;
     const toastId = toast.loading('Copying to clipboard...');
     try {
-      const blob = await toBlob(voucherRef.current, { pixelRatio: 2 });
-      if (blob) {
-        await navigator.clipboard.write([
-          new ClipboardItem({ 'image/png': blob })
-        ]);
-        toast.success('Voucher image copied to clipboard!', { id: toastId });
+      const blob = await toBlob(voucherRef.current, {
+        pixelRatio: 2,
+        cacheBust: true,
+        width: voucherRef.current.scrollWidth,
+        height: voucherRef.current.scrollHeight,
+      });
+      if (!blob) throw new Error('Failed to create image blob');
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast.success('Voucher copied to clipboard!', { id: toastId });
+      } else {
+        // Fallback: trigger download instead
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = getFileName('png');
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        toast.success('Clipboard not supported — image downloaded instead.', { id: toastId });
       }
     } catch (err) {
-      console.error('Failed to copy!', err);
-      toast.error('Failed to copy image. Your browser might not support this.', { id: toastId });
+      console.error('Copy failed:', err);
+      toast.error('Failed to copy image. Try Download PNG instead.', { id: toastId });
     }
   };
 
@@ -1077,12 +1132,6 @@ export default function App() {
             <>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <img 
-                    src="/src/assets/images/JC ALBERT 2.png" 
-                    alt="JC Albert Travel & Tours logo" 
-                    className="h-10 w-auto object-contain"
-                    referrerPolicy="no-referrer"
-                  />
                   <h1 className="text-xl font-bold tracking-tight text-stone-800">
                     Voucher Generator
                   </h1>
@@ -1800,32 +1849,75 @@ export default function App() {
                   <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-700 mb-4">{tourStatus}</div>
                 ) : null}
 
+                {/* Filter by Location */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-5 p-4 rounded-2xl border border-stone-200 bg-stone-50">
+                  <label className="text-sm font-semibold text-stone-700 whitespace-nowrap flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-stone-500" />
+                    Filter by Location
+                  </label>
+                  <select
+                    value={tourLocationFilter}
+                    onChange={e => setTourLocationFilter(e.target.value)}
+                    className="flex-1 sm:max-w-xs p-2.5 rounded-xl border border-stone-200 bg-white focus:ring-2 focus:ring-stone-900 outline-none text-sm"
+                  >
+                    <option value="all">All Locations</option>
+                    {locations.map(loc => (
+                      <option key={loc.location_name} value={loc.location_name}>{loc.location_name}</option>
+                    ))}
+                  </select>
+                  {tourLocationFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setTourLocationFilter('all')}
+                      className="text-xs text-stone-500 hover:text-stone-900 underline whitespace-nowrap"
+                    >
+                      Show all
+                    </button>
+                  )}
+                </div>
+
                 {tourLoading ? (
                   <div className="rounded-3xl border border-stone-200 bg-stone-50 p-6 text-center text-stone-600">Loading tours...</div>
                 ) : toursRows.length === 0 ? (
                   <div className="rounded-3xl border border-stone-200 bg-stone-50 p-6 text-center text-stone-600">No tours found yet.</div>
+                ) : tourGroups.every(g => g.tours.length === 0) ? (
+                  <div className="rounded-3xl border border-stone-200 bg-stone-50 p-6 text-center text-stone-600">No tours found for "{tourLocationFilter}".</div>
                 ) : (
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {toursRows.map((item, index) => (
-                      <div key={item.id ?? index} className="overflow-hidden rounded-3xl border border-stone-200 bg-stone-50">
-                        <div className="p-4 space-y-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="text-sm font-semibold text-stone-900">{item.name || 'No name'}</div>
-                              <div className="text-xs text-stone-500">ID: {item.id || '—'}</div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => loadTourForEdit(item)}
-                              className="text-xs font-semibold text-stone-900 hover:underline"
-                            >
-                              Edit
-                            </button>
+                  <div className="space-y-6">
+                    {tourGroups.map(group => group.tours.length === 0 ? null : (
+                      <div key={group.location}>
+                        {tourLocationFilter === 'all' && (
+                          <div className="flex items-center gap-3 mb-3">
+                            <MapPin className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                            <h3 className="text-xs font-bold text-stone-600 uppercase tracking-wider whitespace-nowrap">{group.location}</h3>
+                            <div className="flex-1 h-px bg-stone-200" />
+                            <span className="text-xs text-stone-400 whitespace-nowrap">{group.tours.length} tour{group.tours.length !== 1 ? 's' : ''}</span>
                           </div>
-                          <div className="text-xs text-stone-500">Location: {item.location || '—'}</div>
-                          <div className="text-xs text-stone-500 line-clamp-2">{item.description || '—'}</div>
-                          <div className="text-xs text-stone-700 font-semibold">Price: {formatCurrency(item.price || 0)}</div>
-                          <div className="text-xs text-stone-500">Created: {item.created_at ? item.created_at.substring(0, 10) : '—'}</div>
+                        )}
+                        <div className="grid gap-4 md:grid-cols-2">
+                          {group.tours.map((item: any, index: number) => (
+                            <div key={item.id ?? index} className="overflow-hidden rounded-3xl border border-stone-200 bg-stone-50">
+                              <div className="p-4 space-y-3">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div>
+                                    <div className="text-sm font-semibold text-stone-900">{item.name || 'No name'}</div>
+                                    <div className="text-xs text-stone-500">ID: {item.id || '—'}</div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => loadTourForEdit(item)}
+                                    className="text-xs font-semibold text-stone-900 hover:underline shrink-0"
+                                  >
+                                    Edit
+                                  </button>
+                                </div>
+                                <div className="text-xs text-stone-500">Location: {item.location || '—'}</div>
+                                <div className="text-xs text-stone-500 line-clamp-2">{item.description || '—'}</div>
+                                <div className="text-xs text-stone-700 font-semibold">Price: {formatCurrency(item.price || 0)}</div>
+                                <div className="text-xs text-stone-500">Created: {item.created_at ? item.created_at.substring(0, 10) : '—'}</div>
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     ))}
@@ -1989,11 +2081,11 @@ export default function App() {
                   animate={{ opacity: 1, scale: 1 }}
                   className="flex justify-center pt-0"
                 >
-                  <img 
-                    src="/src/assets/images/JC ALBERT 2.png" 
-                    alt="JC Albert Travel & Tours Logo" 
+                  <img
+                    src={logoImageSrc}
+                    alt="JC Albert Travel & Tours Logo"
                     className="max-h-36 md:max-h-40 lg:max-h-44 h-auto w-auto object-contain"
-                    referrerPolicy="no-referrer"
+                    crossOrigin="anonymous"
                   />
                 </motion.div>
                 <div className="w-full h-[1px] bg-black mt-2"></div>
