@@ -335,16 +335,11 @@ export default function App() {
 
   const updatePhotoFile = (index: number, file: File | null) => {
     if (!file) {
-      updatePhoto(index, { file: null });
+      updatePhoto(index, { file: null, preview: '' });
       return;
     }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64 = typeof reader.result === 'string' ? reader.result : '';
-      updatePhoto(index, { file, preview: base64 });
-    };
-    reader.readAsDataURL(file);
+    const objectUrl = URL.createObjectURL(file);
+    updatePhoto(index, { file, preview: objectUrl });
   };
 
   const removePhoto = (index: number) => {
@@ -353,13 +348,6 @@ export default function App() {
       return next.length > 0 ? next : [createEmptyPhotoRow()];
     });
   };
-
-  const fileToBase64 = (file: File) => new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error || new Error('Unable to read photo file'));
-    reader.readAsDataURL(file);
-  });
 
   const replaceTourTextRows = async (
     table: 'tour_activities' | 'tour_highlights',
@@ -398,13 +386,50 @@ export default function App() {
     }
   };
 
+  const fileToBase64 = (file: File) => new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('Unable to read photo file'));
+    reader.readAsDataURL(file);
+  });
+
+  const uploadToStorage = async (file: File): Promise<string> => {
+    const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+    const randomPart = Math.random().toString(36).substring(2, 8);
+    const fileName = `${Date.now()}_${randomPart}.${fileExt}`;
+    const filePath = `tours/${fileName}`;
+
+    const { error: uploadError } = await localSupabase.storage
+      .from('jcalbert')
+      .upload(filePath, file, { upsert: false });
+
+    if (uploadError) {
+      throw new Error(`Storage upload failed: ${uploadError.message}`);
+    }
+
+    const { data: urlData } = localSupabase.storage
+      .from('jcalbert')
+      .getPublicUrl(filePath);
+
+    if (!urlData?.publicUrl) {
+      throw new Error('Storage upload succeeded but public URL could not be generated');
+    }
+
+    return urlData.publicUrl;
+  };
+
   const replaceTourImages = async (currentTourId: string, photos: TourPhotoRow[]) => {
-    // Step 1: Convert all files to base64 locally (no DB operations yet)
+    // Step 1: Upload new files to Supabase Storage; reuse existing URLs/base64 for unchanged images
     const rows = await Promise.all(
       photos.map(async (photo, index) => {
-        const imageValue = photo.file
-          ? await fileToBase64(photo.file)
-          : photo.preview || photo.existingImage;
+        let imageValue: string;
+
+        if (photo.file) {
+          imageValue = await uploadToStorage(photo.file);
+        } else {
+          // Existing value may be a storage URL or legacy base64 — store as-is
+          imageValue = photo.preview || photo.existingImage;
+        }
 
         if (!imageValue) return null;
 
