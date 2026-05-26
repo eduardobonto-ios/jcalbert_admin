@@ -150,6 +150,7 @@ export default function App() {
   const [toursError, setToursError] = useState<string | null>(null);
   const [tourLoading, setTourLoading] = useState(false);
   const [editingTourKey, setEditingTourKey] = useState<{ field: 'id' | 'tour_id'; value: string } | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
 
   const [reviewerName, setReviewerName] = useState('');
   const [reviewText, setReviewText] = useState('');
@@ -399,16 +400,7 @@ export default function App() {
   };
 
   const replaceTourImages = async (currentTourId: string, photos: TourPhotoRow[]) => {
-    const { error: deleteError } = await localSupabase
-      .schema('jcalbert')
-      .from('tour_images')
-      .delete()
-      .eq('tour_id', currentTourId);
-
-    if (deleteError) {
-      throw new Error(`tour_images delete failed: ${deleteError.message}`);
-    }
-
+    // Step 1: Convert all files to base64 locally (no DB operations yet)
     const rows = await Promise.all(
       photos.map(async (photo, index) => {
         const imageValue = photo.file
@@ -427,15 +419,69 @@ export default function App() {
     );
 
     const insertRows = rows.filter((row): row is NonNullable<typeof row> => Boolean(row));
-    if (insertRows.length === 0) return;
 
-    const { error: insertError } = await localSupabase
+    // Step 2: Fetch existing image IDs before touching anything
+    const { data: existingImages, error: fetchError } = await localSupabase
       .schema('jcalbert')
       .from('tour_images')
-      .insert(insertRows);
+      .select('id')
+      .eq('tour_id', currentTourId);
 
-    if (insertError) {
-      throw new Error(`tour_images insert failed: ${insertError.message}`);
+    if (fetchError) {
+      throw new Error(`tour_images fetch failed: ${fetchError.message}`);
+    }
+
+    const existingIds: string[] = (existingImages || []).map((img: any) => img.id).filter(Boolean);
+
+    // Step 3: Insert new rows one-by-one to avoid large payload timeouts
+    const insertedIds: string[] = [];
+    try {
+      for (const row of insertRows) {
+        const { data: inserted, error: insertError } = await localSupabase
+          .schema('jcalbert')
+          .from('tour_images')
+          .insert(row)
+          .select('id');
+
+        if (insertError) {
+          throw new Error(`tour_images insert failed: ${insertError.message}`);
+        }
+
+        if (inserted && inserted[0]?.id) {
+          insertedIds.push(inserted[0].id);
+        }
+      }
+    } catch (err) {
+      // Rollback: delete any rows we already inserted before the failure
+      if (insertedIds.length > 0) {
+        await localSupabase
+          .schema('jcalbert')
+          .from('tour_images')
+          .delete()
+          .in('id', insertedIds);
+      }
+      throw err;
+    }
+
+    // Step 4: All new rows inserted successfully — now delete the old ones
+    if (existingIds.length > 0) {
+      const { error: deleteError } = await localSupabase
+        .schema('jcalbert')
+        .from('tour_images')
+        .delete()
+        .in('id', existingIds);
+
+      if (deleteError) {
+        // Rollback: remove the newly inserted rows to avoid duplicates
+        if (insertedIds.length > 0) {
+          await localSupabase
+            .schema('jcalbert')
+            .from('tour_images')
+            .delete()
+            .in('id', insertedIds);
+        }
+        throw new Error(`tour_images delete failed: ${deleteError.message}`);
+      }
     }
   };
 
@@ -529,6 +575,37 @@ export default function App() {
       setTourHighlights(['']);
     } catch (error) {
       setTourStatus((error as Error).message || 'Operation failed');
+    } finally {
+      setTourLoading(false);
+    }
+  };
+
+  const deleteTour = async () => {
+    if (!editingTourKey) return;
+    const tourIdToDelete = editingTourKey.value;
+    setTourLoading(true);
+    setTourStatus(null);
+    try {
+      const schema = localSupabase.schema('jcalbert');
+
+      const { error: actErr } = await schema.from('tour_activities').delete().eq('tour_id', tourIdToDelete);
+      if (actErr) throw new Error(`tour_activities delete failed: ${actErr.message}`);
+
+      const { error: hlErr } = await schema.from('tour_highlights').delete().eq('tour_id', tourIdToDelete);
+      if (hlErr) throw new Error(`tour_highlights delete failed: ${hlErr.message}`);
+
+      const { error: imgErr } = await schema.from('tour_images').delete().eq('tour_id', tourIdToDelete);
+      if (imgErr) throw new Error(`tour_images delete failed: ${imgErr.message}`);
+
+      const { error: tourErr } = await schema.from('tours').delete().eq('id', tourIdToDelete);
+      if (tourErr) throw new Error(`tours delete failed: ${tourErr.message}`);
+
+      clearTourForm();
+      setDeleteConfirm(false);
+      await loadTours();
+      setTourStatus('Tour deleted successfully.');
+    } catch (error) {
+      setTourStatus((error as Error).message || 'Delete failed');
     } finally {
       setTourLoading(false);
     }
@@ -633,6 +710,7 @@ export default function App() {
     setTourHighlights(['']);
     setTourPhotos([createEmptyPhotoRow()]);
     setEditingTourKey(null);
+    setDeleteConfirm(false);
     setTourStatus(null);
   };
 
@@ -1842,6 +1920,36 @@ export default function App() {
                   >
                     Refresh List
                   </button>
+                  {editingTourKey && (
+                    deleteConfirm ? (
+                      <div className="flex gap-2 w-full">
+                        <button
+                          type="button"
+                          onClick={deleteTour}
+                          disabled={tourLoading}
+                          className="flex-1 rounded-2xl bg-red-600 text-white px-6 py-3 font-semibold hover:bg-red-700 transition-colors disabled:opacity-50"
+                        >
+                          {tourLoading ? 'Deleting…' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirm(false)}
+                          disabled={tourLoading}
+                          className="flex-1 rounded-2xl border border-stone-200 bg-white px-6 py-3 font-semibold text-stone-700 hover:bg-stone-50 transition-colors disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirm(true)}
+                        className="w-full rounded-2xl border border-red-200 bg-white px-6 py-3 font-semibold text-red-600 hover:bg-red-50 transition-colors"
+                      >
+                        Delete Tour
+                      </button>
+                    )
+                  )}
                 </div>
 
                 {tourStatus ? (
