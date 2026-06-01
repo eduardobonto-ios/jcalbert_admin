@@ -1122,7 +1122,7 @@ export default function App() {
     setShowHistory(false);
   };
 
-  const VALID_OTPS = ['888888', '000000'];
+  const VALID_OTPS = ['888888', '000000','060126'];
 
   const handleOtpInput = (index: number, value: string) => {
     const digit = value.replace(/\D/g, '').slice(-1);
@@ -1165,7 +1165,7 @@ export default function App() {
           <div className="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-sm mx-4">
             <h2 className="text-xl font-bold text-stone-900 text-center mb-2">Verify your account</h2>
             <p className="text-sm text-stone-500 text-center mb-8 leading-relaxed">
-              Please enter a one-time password<br />from the authenticator app.
+              Please enter a one-time password<br />
             </p>
             <div className="flex gap-3 justify-center mb-8">
               {otpDigits.map((digit, index) => (
