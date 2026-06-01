@@ -8,7 +8,7 @@ import { Plus, Trash2, Download, FileText, History, Save, RefreshCw, MapPin, Pho
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { toPng, toBlob } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import logoImageSrc from './assets/images/JC LOGO.jpg';
+import logoImageSrc from './assets/images/JC ALBERT 2.png';
 import { format } from 'date-fns';
 import { toast, Toaster } from 'sonner';
 import { cn, formatCurrency } from './lib/utils';
@@ -161,6 +161,10 @@ export default function App() {
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
   const [tourLocationFilter, setTourLocationFilter] = useState<string>('all');
+
+  const [showOtpModal, setShowOtpModal] = useState(true);
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   const tourGroups = useMemo(() => {
     if (tourLocationFilter !== 'all') {
@@ -1118,9 +1122,85 @@ export default function App() {
     setShowHistory(false);
   };
 
+  const VALID_OTPS = ['888888', '000000'];
+
+  const handleOtpInput = (index: number, value: string) => {
+    const digit = value.replace(/\D/g, '').slice(-1);
+    const newDigits = [...otpDigits];
+    newDigits[index] = digit;
+    setOtpDigits(newDigits);
+    if (digit && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+    const fullOtp = newDigits.join('');
+    if (fullOtp.length === 6 && VALID_OTPS.includes(fullOtp)) {
+      setShowOtpModal(false);
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const verifyOtp = () => {
+    const fullOtp = otpDigits.join('');
+    if (VALID_OTPS.includes(fullOtp)) {
+      setShowOtpModal(false);
+    }
+  };
+
+  const clearOtp = () => {
+    setOtpDigits(['', '', '', '', '', '']);
+    otpInputRefs.current[0]?.focus();
+  };
+
   return (
     <div className="min-h-screen bg-stone-100 text-stone-900 font-sans p-4 md:p-8 print:p-0">
       <Toaster position="top-right" richColors />
+
+      {showOtpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-sm mx-4">
+            <h2 className="text-xl font-bold text-stone-900 text-center mb-2">Verify your account</h2>
+            <p className="text-sm text-stone-500 text-center mb-8 leading-relaxed">
+              Please enter a one-time password<br />from the authenticator app.
+            </p>
+            <div className="flex gap-3 justify-center mb-8">
+              {otpDigits.map((digit, index) => (
+                <input
+                  key={index}
+                  ref={el => { otpInputRefs.current[index] = el; }}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={1}
+                  value={digit}
+                  onChange={e => handleOtpInput(index, e.target.value)}
+                  onKeyDown={e => handleOtpKeyDown(index, e)}
+                  className="w-12 h-14 text-center text-xl font-semibold border border-stone-200 rounded-2xl focus:ring-2 focus:ring-stone-900 outline-none transition-all"
+                  autoFocus={index === 0}
+                />
+              ))}
+            </div>
+            <div className="flex flex-col gap-3">
+              <button
+                onClick={verifyOtp}
+                className="w-full bg-stone-900 text-white py-4 rounded-2xl font-semibold text-base hover:bg-stone-800 transition-colors"
+              >
+                Verify
+              </button>
+              <button
+                onClick={clearOtp}
+                className="w-full bg-white text-stone-900 border border-stone-200 py-4 rounded-2xl font-semibold text-base hover:bg-stone-50 transition-colors"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className={cn('max-w-7xl mx-auto', currentPage === 'voucher' ? 'grid grid-cols-1 lg:grid-cols-2 gap-8' : 'grid grid-cols-1 gap-8', 'print:block')}>
         
         {/* Left Column: Form */}
