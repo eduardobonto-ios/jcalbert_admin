@@ -2240,6 +2240,7 @@ export default function App() {
                     crossOrigin="anonymous"
                   />
                 </motion.div>
+                <h3 className="text-center text-sm mb-1">Contact No.: 09121476827</h3>
                 <div className="w-full h-[1px] bg-black mt-2"></div>
               </div>
 
