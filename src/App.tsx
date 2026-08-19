@@ -15,8 +15,8 @@ import { cn, formatCurrency } from './lib/utils';
 import { createClient } from '@supabase/supabase-js';
 import { Tour, VoucherData, Agency } from './types';
 
-const SUPABASE_URL = 'https://qaepuswhpptcasriieps.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFhZXB1c3docHB0Y2FzcmlpZXBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM1NTA5NTcsImV4cCI6MjA4OTEyNjk1N30.9CuuxupRvvdV7MOY5lCfy9UtdVJtZwxFqbxsGNPM54g';
+const SUPABASE_URL = 'https://zconfkioytjohfanpwte.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpjb25ma2lveXRqb2hmYW5wd3RlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUxOTA5NjQsImV4cCI6MjA5MDc2Njk2NH0.PwDG_l9cIOf7h6V6aP6xHNzyOoEx-OZFSau9qSZy4_s';
 
 const localSupabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
